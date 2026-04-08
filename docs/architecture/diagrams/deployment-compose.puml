@@ -1,0 +1,30 @@
+@startuml
+title Local Deployment (docker-compose)
+
+node "Developer Host" {
+  frame "zijin_network" {
+    [frontend:3000]
+    [backend:8000]
+    database "postgres:5432" as pg
+    collections "redis:6379" as redis
+    storage "minio:9000" as minio
+    component "chroma:8001" as chroma
+    component "scribe_agent:8080" as scribe
+    component "llm-gateway:9000" as gw
+  }
+}
+
+[frontend:3000] -down-> [backend:8000] : REST
+[backend:8000] -right-> pg : SQL
+[backend:8000] -right-> redis : MasterState/SSE
+[backend:8000] -right-> minio : Artifacts
+[backend:8000] -down-> chroma : Vector Search
+[backend:8000] -left-> scribe : HTTP (Invoker)
+[backend:8000] -down-> [llm-gateway:9000] : LLM (Unified API)
+[scribe_agent:8080] -down-> [llm-gateway:9000] : LLM via Gateway
+
+note bottom of [backend:8000]
+  CMD: alembic upgrade head && uvicorn ...
+end note
+
+@enduml

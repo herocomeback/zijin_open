@@ -1,0 +1,1044 @@
+openapi: 3.0.3
+info:
+  title: Zijin LLM Gateway Admin API
+  version: 0.1.0
+  description: >-
+    管理与观测 llm-gateway 的 Admin API 草案。仅 Admin 角色可用。
+    前缀为 /api/v1/admin/gateway，所有写操作建议携带 Idempotency-Key。
+servers:
+  - url: http://localhost:8000/api/v1/admin/gateway
+    description: Local dev
+security:
+  - bearerAuth: []
+tags:
+  - name: Models
+    description: 模型别名与路由配置
+  - name: Credentials
+    description: Provider 凭证管理
+  - name: Quotas
+    description: 配额与速率限制
+  - name: Logs
+    description: 调用日志与明细
+  - name: Stats
+    description: 聚合统计与看板
+  - name: Settings
+    description: 网关全局设置
+  - name: Sync
+    description: 同步与健康检查
+  - name: Playground
+    description: 管理员在线测试（非生产流量）
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: TOKEN
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+      description: 幂等键（写操作强烈推荐）
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: 链路追踪 ID
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+      description: 分页大小（最大 200）
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+      description: 下一页游标
+    From:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: 起始时间（ISO8601）
+    To:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: 结束时间（ISO8601）
+    Status:
+      name: status
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [success, error]
+  schemas:
+    ProviderModelRef:
+      type: object
+      properties:
+        provider:
+          type: string
+          example: openai
+        model:
+          type: string
+          example: gpt-4o
+      required: [provider, model]
+    RouteEntry:
+      allOf:
+        - $ref: '#/components/schemas/ProviderModelRef'
+        - type: object
+          properties:
+            weight:
+              type: integer
+              minimum: 0
+              maximum: 100
+              example: 100
+    ModelRoute:
+      type: object
+      properties:
+        alias:
+          type: string
+          example: powerful
+        display_name:
+          type: string
+          example: 高质量-推理
+        routes:
+          type: array
+          items: { $ref: '#/components/schemas/RouteEntry' }
+        fallback_chain:
+          type: array
+          items: { $ref: '#/components/schemas/ProviderModelRef' }
+        policy_tags:
+          type: array
+          items:
+            type: string
+        enabled:
+          type: boolean
+          default: true
+        notes:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+        updated_by:
+          type: string
+      required: [alias, routes]
+    ModelRouteList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ModelRoute' }
+        next_cursor:
+          type: string
+          nullable: true
+    TestRouteRequest:
+      type: object
+      properties:
+        policy_hint:
+          type: string
+          example: high_quality
+        site_id:
+          type: string
+          format: uuid
+          nullable: true
+    TestRouteResponse:
+      type: object
+      properties:
+        selected: { $ref: '#/components/schemas/ProviderModelRef' }
+        fallback:
+          type: array
+          items: { $ref: '#/components/schemas/ProviderModelRef' }
+        reason:
+          type: string
+    CredentialMeta:
+      type: object
+      properties:
+        id:
+          type: string
+          example: cred_123
+        provider:
+          type: string
+          example: openai
+        label:
+          type: string
+          example: prod-primary
+        status:
+          type: string
+          enum: [active, disabled, pending_rotation]
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [chat, images, embeddings]
+        created_at:
+          type: string
+          format: date-time
+        last_rotated_at:
+          type: string
+          format: date-time
+          nullable: true
+        masked:
+          type: boolean
+          description: 响应中永不回显密钥内容，masked 恒为 true
+    CredentialCreate:
+      type: object
+      properties:
+        provider: { type: string }
+        label: { type: string }
+        secret: { type: string }
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [chat, images, embeddings]
+        metadata:
+          type: object
+          additionalProperties: true
+      required: [provider, label, secret]
+    CredentialPatch:
+      oneOf:
+        - type: object
+          properties:
+            op:
+              type: string
+              enum: [disable]
+          required: [op]
+        - type: object
+          properties:
+            op:
+              type: string
+              enum: [enable]
+          required: [op]
+        - type: object
+          properties:
+            op:
+              type: string
+              enum: [rotate]
+            secret:
+              type: string
+            activate_at:
+              type: string
+              format: date-time
+              nullable: true
+            revoke_old_after:
+              type: string
+              format: date-time
+              nullable: true
+          required: [op, secret]
+    QuotaRule:
+      type: object
+      properties:
+        id: { type: string, example: q_001 }
+        subject_type:
+          type: string
+          enum: [agent, site, model]
+        subject_id:
+          type: string
+        limit_rpm:
+          type: integer
+          nullable: true
+        limit_tpm:
+          type: integer
+          nullable: true
+        daily_token_cap:
+          type: integer
+          nullable: true
+        daily_cost_cap_usd:
+          type: number
+          format: float
+          nullable: true
+        enabled:
+          type: boolean
+          default: true
+        notes:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    QuotaRuleCreate:
+      type: object
+      properties:
+        subject_type: { type: string, enum: [agent, site, model] }
+        subject_id: { type: string }
+        limit_rpm: { type: integer, nullable: true }
+        limit_tpm: { type: integer, nullable: true }
+        daily_token_cap: { type: integer, nullable: true }
+        daily_cost_cap_usd: { type: number, format: float, nullable: true }
+        enabled: { type: boolean, default: true }
+        notes: { type: string, nullable: true }
+      required: [subject_type, subject_id]
+    QuotaRuleUpdate:
+      allOf:
+        - $ref: '#/components/schemas/QuotaRuleCreate'
+    LogItem:
+      type: object
+      properties:
+        request_id: { type: string, example: req_abc }
+        timestamp: { type: string, format: date-time }
+        agent: { type: string, nullable: true }
+        site_id: { type: string, format: uuid, nullable: true }
+        model_alias: { type: string }
+        routed_provider: { type: string }
+        routed_model: { type: string }
+        status: { type: string, enum: [success, error] }
+        latency_ms: { type: integer }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            completion_tokens: { type: integer }
+            total_tokens: { type: integer }
+        cost_usd: { type: number, format: float }
+        error_code: { type: string, nullable: true }
+    LogItemList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LogItem' }
+        next_cursor: { type: string, nullable: true }
+    Attempt:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        provider: { type: string }
+        model: { type: string }
+        status: { type: string, enum: [success, error] }
+        latency_ms: { type: integer }
+        error_code: { type: string, nullable: true }
+    LogDetail:
+      allOf:
+        - $ref: '#/components/schemas/LogItem'
+        - type: object
+          properties:
+            route_decision:
+              type: object
+              properties:
+                selected: { $ref: '#/components/schemas/ProviderModelRef' }
+                attempts:
+                  type: array
+                  items: { $ref: '#/components/schemas/Attempt' }
+                fallback_path:
+                  type: array
+                  items: { $ref: '#/components/schemas/ProviderModelRef' }
+            provider_error: { type: string, nullable: true, description: 已脱敏 }
+    StatsTotals:
+      type: object
+      properties:
+        requests: { type: integer }
+        tokens: { type: integer }
+        cost_usd: { type: number, format: float }
+        error_rate: { type: number, format: float }
+    TopItem:
+      type: object
+      properties:
+        key: { type: string }
+        requests: { type: integer }
+        cost_usd: { type: number, format: float }
+    ErrorItem:
+      type: object
+      properties:
+        code: { type: string }
+        count: { type: integer }
+    StatsOverview:
+      type: object
+      properties:
+        totals: { $ref: '#/components/schemas/StatsTotals' }
+        top_models:
+          type: array
+          items: { $ref: '#/components/schemas/TopItem' }
+        top_agents:
+          type: array
+          items: { $ref: '#/components/schemas/TopItem' }
+        top_errors:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorItem' }
+    TimeseriesPoint:
+      type: object
+      properties:
+        t: { type: string, format: date-time }
+        v: { type: number }
+    TimeseriesSeries:
+      type: object
+      properties:
+        key: { type: string }
+        points:
+          type: array
+          items: { $ref: '#/components/schemas/TimeseriesPoint' }
+    TimeseriesResponse:
+      type: object
+      properties:
+        series:
+          type: array
+          items: { $ref: '#/components/schemas/TimeseriesSeries' }
+    GatewaySettings:
+      type: object
+      properties:
+        caching_enabled: { type: boolean }
+        cache_ttl_seconds: { type: integer }
+        content_safety_enabled: { type: boolean }
+        max_input_length: { type: integer }
+        max_retries: { type: integer }
+        fallback_policy: { type: string }
+        detailed_logging_enabled: { type: boolean }
+        metrics_enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string, nullable: true }
+    SettingsUpdate:
+      type: object
+      properties:
+        caching_enabled: { type: boolean }
+        cache_ttl_seconds: { type: integer }
+        content_safety_enabled: { type: boolean }
+        max_input_length: { type: integer }
+        max_retries: { type: integer }
+        fallback_policy: { type: string }
+        detailed_logging_enabled: { type: boolean }
+        metrics_enabled: { type: boolean }
+    SyncResponse:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+        reloaded: { type: boolean }
+        target: { type: string }
+    HealthResponse:
+      type: object
+      properties:
+        status: { type: string, example: healthy }
+        gateway: { type: string, example: connected }
+        version: { type: string, example: 0.1.0 }
+          type: object
+          properties:
+            version: { type: string }
+            healthy: { type: boolean }
+    ChatMessage:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant]
+        content:
+          type: string
+      required: [role, content]
+    ChatCompletion:
+      type: object
+      properties:
+        id: { type: string }
+        model: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              message: { $ref: '#/components/schemas/ChatMessage' }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            completion_tokens: { type: integer }
+            total_tokens: { type: integer }
+    PlaygroundChatRequest:
+      type: object
+      properties:
+        model: { type: string }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        temperature: { type: number }
+        max_tokens: { type: integer }
+        stream: { type: boolean, default: false }
+      required: [model, messages]
+    PlaygroundChatResponse:
+      type: object
+      properties:
+        route: { $ref: '#/components/schemas/ProviderModelRef' }
+        response: { $ref: '#/components/schemas/ChatCompletion' }
+    EmbeddingVector:
+      type: object
+      properties:
+        embedding:
+          type: array
+          items: { type: number }
+    EmbeddingsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/EmbeddingVector' }
+        usage:
+          type: object
+          properties:
+            cost_usd: { type: number, format: float }
+    ImagesResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              url: { type: string }
+        usage:
+          type: object
+          properties:
+            cost_usd: { type: number, format: float }
+    PlaygroundEmbeddingsRequest:
+      type: object
+      properties:
+        model: { type: string }
+        input:
+          type: array
+          items: { type: string }
+      required: [model, input]
+    PlaygroundEmbeddingsResponse:
+      type: object
+      properties:
+        route: { $ref: '#/components/schemas/ProviderModelRef' }
+        response: { $ref: '#/components/schemas/EmbeddingsResponse' }
+    PlaygroundImagesRequest:
+      type: object
+      properties:
+        model: { type: string }
+        prompt: { type: string }
+        n: { type: integer, default: 1 }
+        size: { type: string, example: 1024x1024 }
+      required: [model, prompt]
+    PlaygroundImagesResponse:
+      type: object
+      properties:
+        route: { $ref: '#/components/schemas/ProviderModelRef' }
+        response: { $ref: '#/components/schemas/ImagesResponse' }
+    Error:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+        detail: { type: string, nullable: true }
+        provider_error: { type: string, nullable: true, description: 下游错误摘要（脱敏） }
+        retry_after: { type: string, nullable: true }
+
+paths:
+  /models:
+    get:
+      tags: [Models]
+      summary: 列出模型路由配置
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: alias
+          in: query
+          required: false
+          schema: { type: string }
+        - name: enabled
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelRouteList' }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+
+  /models/{alias}:
+    put:
+      tags: [Models]
+      summary: 创建或更新模型路由
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: alias
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModelRoute' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelRoute' }
+        '400': { description: Bad Request }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+        '409': { description: Conflict }
+    delete:
+      tags: [Models]
+      summary: 删除模型路由
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: alias
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: No Content }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+
+  /models/{alias}/test-route:
+    post:
+      tags: [Models]
+      summary: 计算一次性路由决策（不实际调用）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: alias
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TestRouteRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestRouteResponse' }
+
+  /credentials:
+    get:
+      tags: [Credentials]
+      summary: 列出凭证（脱敏）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: provider
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [active, disabled, pending_rotation] }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CredentialMeta' }
+                  next_cursor:
+                    type: string
+                    nullable: true
+    post:
+      tags: [Credentials]
+      summary: 创建凭证（密钥加密保存，不回显）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CredentialCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialMeta' }
+        '400': { description: Bad Request }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+        '409': { description: Conflict }
+
+  /credentials/{id}:
+    get:
+      tags: [Credentials]
+      summary: 获取凭证元数据（脱敏）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialMeta' }
+    patch:
+      tags: [Credentials]
+      summary: 凭证禁用/启用/轮换
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CredentialPatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialMeta' }
+
+  /quotas:
+    get:
+      tags: [Quotas]
+      summary: 列出配额规则
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: subject_type
+          in: query
+          required: false
+          schema: { type: string, enum: [agent, site, model] }
+        - name: subject_id
+          in: query
+          required: false
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/QuotaRule' }
+                  next_cursor: { type: string, nullable: true }
+    post:
+      tags: [Quotas]
+      summary: 创建配额规则
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaRuleCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRule' }
+
+  /quotas/{id}:
+    put:
+      tags: [Quotas]
+      summary: 更新配额规则
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaRuleUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRule' }
+    delete:
+      tags: [Quotas]
+      summary: 删除配额规则
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: No Content }
+
+  /logs:
+    get:
+      tags: [Logs]
+      summary: 查询调用日志
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: agent
+          in: query
+          required: false
+          schema: { type: string }
+        - name: site_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: model_alias
+          in: query
+          required: false
+          schema: { type: string }
+        - name: provider
+          in: query
+          required: false
+          schema: { type: string }
+        - $ref: '#/components/parameters/Status'
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogItemList' }
+
+  /logs/{request_id}:
+    get:
+      tags: [Logs]
+      summary: 获取请求明细
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: request_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogDetail' }
+
+  /stats/overview:
+    get:
+      tags: [Stats]
+      summary: 概览统计
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: agent
+          in: query
+          required: false
+          schema: { type: string }
+        - name: model_alias
+          in: query
+          required: false
+          schema: { type: string }
+        - name: provider
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatsOverview' }
+
+  /stats/timeseries:
+    get:
+      tags: [Stats]
+      summary: 时序统计
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: agent
+          in: query
+          required: false
+          schema: { type: string }
+        - name: model_alias
+          in: query
+          required: false
+          schema: { type: string }
+        - name: provider
+          in: query
+          required: false
+          schema: { type: string }
+        - name: bucket
+          in: query
+          required: true
+          schema: { type: string, enum: [1m, 5m, 1h, 1d] }
+        - name: metric
+          in: query
+          required: true
+          schema: { type: string, enum: [requests, tokens, cost, latency, error_rate] }
+        - name: group_by
+          in: query
+          required: false
+          schema: { type: string, enum: [model_alias, agent, provider] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimeseriesResponse' }
+
+  /settings:
+    get:
+      tags: [Settings]
+      summary: 获取网关设置
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewaySettings' }
+    put:
+      tags: [Settings]
+      summary: 更新网关设置
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewaySettings' }
+
+  /sync:
+    post:
+      tags: [Sync]
+      summary: 同步配置并热加载网关
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncResponse' }
+
+  /health:
+    get:
+      tags: [Sync]
+      summary: 健康检查
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthResponse' }
+
+  /playground/chat:
+    post:
+      tags: [Playground]
+      summary: 在线测试聊天（可返回路由摘要）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: inspect
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaygroundChatRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaygroundChatResponse' }
+
+  /playground/embeddings:
+    post:
+      tags: [Playground]
+      summary: 在线测试 embeddings（可返回路由摘要）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: inspect
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaygroundEmbeddingsRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaygroundEmbeddingsResponse' }
+
+  /playground/images:
+    post:
+      tags: [Playground]
+      summary: 在线测试图像生成（可返回路由摘要）
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: inspect
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaygroundImagesRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaygroundImagesResponse' }

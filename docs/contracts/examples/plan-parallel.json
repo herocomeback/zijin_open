@@ -1,0 +1,45 @@
+{
+  "name": "Parallel Execution Example",
+  "version": "1.0.0",
+  "description": "A plan demonstrating parallel execution of two branches",
+  "steps": [
+    {
+      "id": "start",
+      "type": "llm",
+      "name": "Initial Analysis",
+      "provider": "openai",
+      "model": "gpt-4",
+      "prompt": "Analyze the request: {{input.query}}",
+      "next": ["branch_a", "branch_b"]
+    },
+    {
+      "id": "branch_a",
+      "type": "tool",
+      "name": "Search Data",
+      "tool": "search_tool",
+      "arguments": {
+        "query": "{{steps.start.output}}"
+      },
+      "next": ["merge"]
+    },
+    {
+      "id": "branch_b",
+      "type": "llm",
+      "name": "Generate Tags",
+      "provider": "openai",
+      "model": "gpt-3.5-turbo",
+      "prompt": "Generate tags for: {{steps.start.output}}",
+      "next": ["merge"]
+    },
+    {
+      "id": "merge",
+      "type": "llm",
+      "name": "Final Summary",
+      "provider": "openai",
+      "model": "gpt-4",
+      "prompt": "Summarize based on search {{steps.branch_a.output}} and tags {{steps.branch_b.output}}",
+      "next": []
+    }
+  ]
+}
+

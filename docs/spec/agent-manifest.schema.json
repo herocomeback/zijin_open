@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://zijin/spec/agent-manifest.schema.json",
+  "title": "Agent Manifest Schema v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "module",
+    "agent_id",
+    "version",
+    "entry_point"
+  ],
+  "properties": {
+    "module": { "type": "string", "maxLength": 100 },
+    "agent_id": { "type": "string", "maxLength": 100 },
+    "version": { "type": "string", "maxLength": 50 },
+    "status": {
+      "type": "string",
+      "enum": ["stable", "beta", "deprecated"],
+      "default": "beta"
+    },
+    "name": { "type": ["string", "null"], "maxLength": 255 },
+    "description": { "type": ["string", "null"] },
+    "capabilities": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "dependencies": {
+      "description": "模块级依赖（如 oracle）",
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "entry_point": { "type": "string", "maxLength": 512 },
+    "health_check_endpoint": { "type": ["string", "null"], "maxLength": 512 },
+    "input_schema": { "type": ["object", "null"] },
+    "output_schema": { "type": ["object", "null"] },
+    "cost_tier": { "type": ["string", "null"], "maxLength": 50 },
+    "resources": { "type": ["object", "null"] },
+    "metadata": { "type": ["object", "null"] }
+  }
+}
+

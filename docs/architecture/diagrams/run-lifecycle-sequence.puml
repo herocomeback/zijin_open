@@ -1,0 +1,39 @@
+@startuml
+title Run Lifecycle - From Trigger to Completion
+
+actor Operator
+participant Frontend
+participant "Backend API\n(FastAPI)" as API
+participant "Runtime\n(Executor)" as RT
+queue Redis
+database PG
+database MinIO
+participant "Agent" as AG
+
+Operator -> Frontend : Start Run (site_id, plan_id, input)
+Frontend -> API : POST /api/v1/engine/runs
+API -> PG : INSERT runs (status=pending)
+API --> Frontend : 201 { run_id }
+
+== Execution ==
+
+RT -> Redis : LOAD MasterState(run_id)
+RT -> PG : INSERT run_events(node_started)
+RT -> AG : POST entry_point(payload)
+AG --> RT : result/output
+RT -> MinIO : PUT artifacts (if any)
+RT -> PG : INSERT run_events(node_completed)
+RT -> Redis : SAVE MasterState(updated)
+RT -> PG : UPDATE runs (status=completed)
+
+== Observation ==
+
+Frontend -> API : GET /engine/runs/{run_id}
+API -> PG : SELECT runs
+API --> Frontend : RunRead
+
+Frontend -> API : GET /engine/runs/{run_id}/events
+API -> PG : SELECT run_events ORDER BY timestamp
+API --> Frontend : RunEventRead[]
+
+@enduml

@@ -1,0 +1,50 @@
+{
+  "name": "Conditional Logic Example",
+  "version": "1.0.0",
+  "description": "A plan demonstrating conditional branching",
+  "steps": [
+    {
+      "id": "classify",
+      "type": "llm",
+      "name": "Classify Intent",
+      "provider": "openai",
+      "model": "gpt-4",
+      "prompt": "Classify intent as 'coding' or 'general': {{input.query}}",
+      "next": [
+        {
+          "if": "{{steps.classify.output == 'coding'}}",
+          "step": "coding_task"
+        },
+        {
+          "if": "default",
+          "step": "general_chat"
+        }
+      ]
+    },
+    {
+      "id": "coding_task",
+      "type": "llm",
+      "name": "Write Code",
+      "provider": "anthropic",
+      "model": "claude-3-opus",
+      "prompt": "Write code for: {{input.query}}",
+      "next": ["end"]
+    },
+    {
+      "id": "general_chat",
+      "type": "llm",
+      "name": "General Response",
+      "provider": "openai",
+      "model": "gpt-3.5-turbo",
+      "prompt": "Reply to: {{input.query}}",
+      "next": ["end"]
+    },
+    {
+      "id": "end",
+      "type": "noop",
+      "name": "End",
+      "next": []
+    }
+  ]
+}
+

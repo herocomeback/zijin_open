@@ -1,0 +1,65 @@
+@startuml
+skinparam componentStyle rectangle
+skinparam shadowing false
+title Zijin Platform - System Context
+
+actor Admin as admin
+node "User Browser" as browser {
+  component "Zijin Frontend\n(Next.js)" as fe
+}
+
+component "Zijin Backend\n(FastAPI)" as be
+database "PostgreSQL\n(zijin_db)" as pg
+collections "Redis\n(zijin_redis)" as redis
+storage "MinIO\n(zijin_minio)" as minio
+cloud "Chroma\n(zijin_chroma)" as chroma
+component "LLM Gateway\n(container)" as gw
+cloud "LLM Providers\n(OpenAI/Anthropic/...)" as llm
+
+package "External Agents" as ex {
+  component "scribe_*" as scribe
+  component "danqing_*" as danqing
+  component "tingwei_*" as tingwei
+  component "oracle_*" as oracle
+  component "xihe_*" as xihe
+  component "yuelao_*" as yuelao
+  component "shennong_*" as shennong
+}
+
+admin --> browser : Login / Operate
+browser --> fe
+fe --> be : REST / SSE
+
+' External agents register/heartbeat to backend (dashed)
+ex ..> be : Registration / Heartbeat
+
+be --> pg : ORM (SQLAlchemy)
+be --> redis : MasterState / Queue / Lock
+be --> minio : Artifacts / Archives
+be --> chroma : Vector Search
+be --> ex : HTTP invoke (ModuleInvoker)
+be --> gw : LLM (Unified API)
+ex --> gw : LLM (Unified API)
+gw --> llm : Provider APIs
+
+note right of be
+  Inner components:
+  - Pangu (Planner)
+  - Shangshu (Formatter)
+  - Luban (Publisher)
+  - Hongjun (Insights)
+end note
+
+note right of chroma
+  Primarily consumed for
+  'yuelao' semantics via
+  backend-facilitated access
+end note
+
+note right of gw
+  All LLM calls (internal modules
+  and external agents) must go through
+  the gateway for routing/governance.
+end note
+
+@enduml

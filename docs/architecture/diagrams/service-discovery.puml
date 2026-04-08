@@ -1,0 +1,21 @@
+@startuml
+title Service Discovery - Agents Registry
+
+actor AgentService as Agent
+rectangle "Backend" {
+  participant "Backend API" as API
+  participant "Invoker\n(in Backend)" as Invoker
+}
+database PG
+
+== Registration ==
+Agent -> API : POST /api/v1/registry/agents/register (module, agent_id, version, entry_point)
+API -> PG : UPSERT agents
+API --> Agent : 201 Created
+
+== Invocation ==
+Invoker -> PG : SELECT entry_point\nWHERE module/agent_id[/version]\nAND status='stable' (if version not specified)
+Invoker -> Agent : POST {entry_point} payload
+Agent --> Invoker : result
+
+@enduml

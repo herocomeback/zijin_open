@@ -1,0 +1,125 @@
+# 合规检查器 Agent Manifest
+module: compliance
+agent_id: checker
+version: "1.0.0"
+source: internal
+
+# 基础信息
+name: "合规检查器"
+description: "检查内容是否包含敏感词库中的词汇，支持字面量和正则匹配"
+capabilities:
+  - compliance
+  - content-filter
+  - sensitive-word-detection
+
+# 入口与运行时
+entry_point: "internal:compliance_checker"
+cost_tier: "low"
+
+# IO Schema（JSON Schema 格式）
+input_schema:
+  type: object
+  properties:
+    content:
+      type: string
+      description: "待检查的文本内容"
+    artifact_id:
+      type: string
+      format: uuid
+      description: "关联的制品 ID（可选）"
+  required:
+    - content
+
+output_schema:
+  type: object
+  properties:
+    status:
+      type: string
+      enum: ["passed", "blocked", "warning"]
+      description: "检查结果状态"
+    flagged:
+      type: boolean
+      description: "是否标记为违规"
+    violations:
+      type: array
+      items:
+        type: object
+        properties:
+          word:
+            type: string
+            description: "违规词"
+          category:
+            type: string
+            description: "违规类别"
+          action:
+            type: string
+            enum: ["block", "warn", "replace"]
+            description: "处理动作"
+          type:
+            type: string
+            enum: ["literal", "regex"]
+            description: "匹配类型"
+          list_id:
+            type: string
+            format: uuid
+            description: "敏感词库 ID"
+      description: "违规词列表"
+    risk_score:
+      type: number
+      minimum: 0
+      maximum: 100
+      description: "风险分数"
+  required:
+    - status
+    - flagged
+    - violations
+
+# LLM 配置（不使用 LLM）
+llm_config: null
+
+# Prompt 模板（不使用 Prompt）
+prompt_templates: null
+
+# 图形定义（Mermaid 格式）
+graph_definition:
+  format: mermaid
+  content: |
+    graph TD
+      A[接收内容] --> B[加载敏感词库]
+      B --> C[字面量匹配]
+      C --> D[正则表达式匹配]
+      D --> E{发现违规词?}
+      E -->|是| F[计算风险分数]
+      E -->|否| G[标记为通过]
+      F --> H[生成合规报告]
+      G --> H
+      H --> I[持久化报告]
+      I --> J[返回结果]
+
+# 使用示例
+examples:
+  - name: "正常内容通过"
+    input:
+      content: "这是一段完全正常的文章内容，没有任何问题。"
+    output:
+      status: "passed"
+      flagged: false
+      violations: []
+      risk_score: 0
+
+  - name: "包含敏感词被阻断"
+    input:
+      content: "这段内容包含敏感词A需要被过滤"
+    output:
+      status: "blocked"
+      flagged: true
+      violations:
+        - word: "敏感词A"
+          category: "政治"
+          action: "block"
+          type: "literal"
+      risk_score: 80
+
+# 文档链接
+docs_url: "https://docs.zijin.internal/agents/compliance-checker"
+

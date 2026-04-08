@@ -1,0 +1,52 @@
+@startuml
+title Frontend Navigation Map
+
+state Frontend {
+  [*] --> Login
+  Login --> Main : authenticated
+
+  state Main {
+    state Sidebar {
+      Dashboard --> Runs
+      Runs --> Sites
+      Sites --> Plans
+      Plans --> Agents
+      Agents --> Insights
+      Insights --> Scheduler
+      Scheduler --> GatewayAdmin
+    }
+
+  state Pages {
+      state Dashboard
+      state Runs {
+        [*] --> RunList
+        RunList --> RunDetail : select run
+      }
+      state Sites
+      state Plans {
+        [*] --> PlanList
+        PlanList --> PlanEditorNew : new
+        PlanList --> PlanEditorEdit : edit
+      }
+      state Agents
+      state Insights
+      state Scheduler
+      state GatewayAdmin {
+        note right
+          URLs are prefixed with /gateway/*
+          e.g. /gateway/dashboard, /gateway/models,
+          /gateway/credentials, /gateway/logs,
+          /gateway/quotas, /gateway/playground
+        end note
+        [*] --> GW_Dashboard
+        GW_Dashboard --> GW_Models
+        GW_Models --> GW_Credentials
+        GW_Credentials --> GW_Logs
+        GW_Logs --> GW_Quotas
+        GW_Quotas --> GW_Playground
+      }
+    }
+  }
+}
+
+@enduml

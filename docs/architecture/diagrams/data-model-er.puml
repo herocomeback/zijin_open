@@ -1,0 +1,97 @@
+@startuml
+hide circle
+skinparam linetype ortho
+title Data Model ER (Core Tables)
+
+entity "sites" as Sites {
+  * id: UUID
+  --
+  name: varchar
+  url: varchar (unique)
+  constitution: JSONB
+  default_plan_id: UUID
+  status: varchar
+  metadata: JSONB
+  created_at: timestamptz
+  updated_at: timestamptz
+}
+
+entity "plans" as Plans {
+  * id: UUID
+  --
+  name: varchar
+  version: varchar
+  definition: text
+  status: varchar
+  created_by: varchar
+  created_at: timestamptz
+  updated_at: timestamptz
+}
+
+entity "runs" as Runs {
+  * id: UUID
+  --
+  site_id: UUID
+  plan_id: UUID
+  status: varchar
+  initial_input: JSONB
+  final_output: JSONB
+  metrics: JSONB
+  error: JSONB
+  started_at: timestamptz
+  finished_at: timestamptz
+  created_at: timestamptz
+  updated_at: timestamptz
+}
+
+entity "run_events" as RunEvents {
+  * id: bigserial
+  --
+  run_id: UUID
+  node_id: varchar
+  event_type: varchar
+  payload: JSONB
+  timestamp: timestamptz
+}
+
+entity "artifacts" as Artifacts {
+  * id: UUID
+  --
+  run_id: UUID
+  node_id: varchar
+  artifact_type: varchar
+  uri: varchar
+  metadata: JSONB
+  created_at: timestamptz
+}
+
+entity "agents" as Agents {
+  * id: UUID
+  --
+  module: varchar
+  agent_id: varchar
+  version: varchar
+  status: varchar
+  name: varchar
+  description: text
+  capabilities: JSONB
+  dependencies: JSONB
+  entry_point: varchar
+  input_schema: JSONB
+  output_schema: JSONB
+  cost_tier: varchar
+  metadata: JSONB
+  created_at: timestamptz
+  updated_at: timestamptz
+}
+
+Sites ||--o{ Runs : site_id
+Plans ||--o{ Runs : plan_id
+Runs ||--o{ RunEvents : run_id
+Runs ||--o{ Artifacts : run_id
+
+Agents ..[dotted]. Plans : referenced in definition
+
+Sites ..[dotted]. Plans : default_plan
+
+@enduml

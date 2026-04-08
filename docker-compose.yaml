@@ -1,0 +1,165 @@
+# ==============================================================================
+# 紫金平台 - Zijin Platform
+# Docker Compose 快速启动（开源版本）
+#
+# 包含：后端 API、前端应用、Celery Worker、执行器 Worker、PostgreSQL、Redis、Chroma 向量数据库
+#
+# 使用方式：
+#   cp .env.example .env          # 首次配置
+#   docker compose up -d           # 启动所有服务
+#   docker compose logs -f        # 查看日志
+#   docker compose down            # 停止服务
+# ==============================================================================
+
+services:
+  # ============ 应用层 ============
+
+  backend:
+    build:
+      context: ./zijin-backend
+      args:
+        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
+    container_name: zijin_backend
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - DEBUG=${DEBUG:-false}
+      - LLM_GATEWAY_BASE_URL=${LLM_GATEWAY_BASE_URL:-http://localhost:8888/admin}
+      - LLM_GATEWAY_ADMIN_TOKEN=${LLM_GATEWAY_ADMIN_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    command: sh -c "alembic upgrade heads || true && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    networks:
+      - zijin_network
+
+  # 执行器 Worker（Plan Run 执行，可扩展）
+  executor-worker:
+    build:
+      context: ./zijin-backend
+      args:
+        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379/0
+      - DEBUG=${DEBUG:-false}
+      - LLM_GATEWAY_BASE_URL=${LLM_GATEWAY_BASE_URL:-http://localhost:8888/admin}
+      - LLM_GATEWAY_ADMIN_TOKEN=${LLM_GATEWAY_ADMIN_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      backend:
+        condition: service_started
+    command: python -m app.executor.worker
+    restart: unless-stopped
+    networks:
+      - zijin_network
+
+  # Celery Worker（异步任务队列）
+  worker:
+    build:
+      context: ./zijin-backend
+      args:
+        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
+    container_name: zijin_worker
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+      - DATABASE_URL=${DATABASE_URL}
+      - DEBUG=${DEBUG:-false}
+      - WORKER_MODE=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      backend:
+        condition: service_started
+    command: celery -A app.celery_app worker --loglevel=info -Q celery,embedding
+    restart: unless-stopped
+    networks:
+      - zijin_network
+
+  # 前端应用
+  frontend:
+    build:
+      context: ./zijin-frontend
+      args:
+        BASE_REGISTRY: ${BASE_REGISTRY:-docker.io}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+    container_name: zijin_frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=Asia/Shanghai
+      - BACKEND_URL=http://backend:8000
+    command: npm start
+    networks:
+      - zijin_network
+
+  # ============ 基础设施层 ============
+
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: zijin_db
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+      - POSTGRES_USER=${DB_USER}
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=${DB_NAME}
+    volumes:
+      - zijin_db_volume:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - zijin_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: zijin_redis
+    environment:
+      - TZ=Asia/Shanghai
+    networks:
+      - zijin_network
+
+  # Chroma 向量数据库
+  chroma:
+    build:
+      context: ./docker/chroma
+    image: zijin-chroma:0.4.22-np1
+    container_name: zijin_chroma
+    environment:
+      - TZ=Asia/Shanghai
+      - IS_PERSISTENT=TRUE
+    volumes:
+      - zijin_chroma_volume:/chroma/chroma
+    ports:
+      - "8001:8001"
+    networks:
+      - zijin_network
+
+networks:
+  zijin_network:
+    name: zijin_network
+    driver: bridge
+
+volumes:
+  zijin_db_volume:
+  zijin_chroma_volume:
